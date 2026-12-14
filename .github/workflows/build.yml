@@ -1,0 +1,61 @@
+name: Build APK
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project
+        run: |
+          unzip -q the_last_colossi_project.zip -d game
+          mkdir -p game/build
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools build-tools;35.0.1 platforms;android-35 cmdline-tools;latest"
+
+      - name: Install Godot 4.8 and export templates
+        run: |
+          B=https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+          curl -fsSL -o godot.zip "$B/Godot_v4.8-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          sudo mv Godot_v4.8-stable_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          curl -fsSL -o tpl.tpz "$B/Godot_v4.8-stable_export_templates.tpz"
+          unzip -q tpl.tpz -d tpl
+          mkdir -p ~/.local/share/godot/export_templates
+          mv tpl/templates ~/.local/share/godot/export_templates/4.8.stable
+
+      - name: Debug keystore and editor settings
+        run: |
+          mkdir -p ~/.android ~/.config/godot
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          for f in editor_settings-4.tres editor_settings-4.8.tres; do
+            printf '%s\n' '[gd_resource type="EditorSettings" format=3]' '' '[resource]' \
+              "export/android/android_sdk_path = \"$ANDROID_HOME\"" \
+              "export/android/java_sdk_path = \"$JAVA_HOME\"" \
+              "export/android/debug_keystore = \"$HOME/.android/debug.keystore\"" \
+              'export/android/debug_keystore_user = "androiddebugkey"' \
+              'export/android/debug_keystore_pass = "android"' > ~/.config/godot/$f
+          done
+
+      - name: Import and export APK
+        run: |
+          cd game
+          godot --headless --import || true
+          godot --headless --export-debug "Android Debug" build/the_last_colossi_debug.apk
+          test -s build/the_last_colossi_debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: the-last-colossi-debug-apk
+          path: game/build/the_last_colossi_debug.apk
